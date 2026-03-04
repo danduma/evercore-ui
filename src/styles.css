@@ -1,0 +1,33 @@
+:root {
+  --ecui-radius: 0.5rem;
+  --ecui-border: hsl(220 13% 91%);
+  --ecui-bg: hsl(0 0% 100%);
+  --ecui-muted-bg: hsl(210 40% 98%);
+  --ecui-fg: hsl(224 71% 4%);
+  --ecui-muted-fg: hsl(215 16% 47%);
+  --ecui-primary: hsl(222 47% 11%);
+  --ecui-primary-fg: hsl(210 40% 98%);
+  --ecui-danger: hsl(0 84% 60%);
+  --ecui-success: hsl(142 76% 36%);
+}
+
+.ecui-surface {
+  border: 1px solid var(--ecui-border);
+  border-radius: var(--ecui-radius);
+  background: var(--ecui-bg);
+  color: var(--ecui-fg);
+}
+
+.ecui-muted {
+  color: var(--ecui-muted-fg);
+}
+
+.ecui-badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--ecui-border);
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1;
+  padding: 0.2rem 0.45rem;
+}
