@@ -32,15 +32,27 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { ButtonGroup, ButtonGroupItem } from '@/components/ui/button-group'
 import { cn } from '@/lib/utils'
 import { Sheet, SheetContent, SheetTrigger, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { assistantManager } from '@/components/dashboard/dashboard/managers/AssistantManager'
 import { MarkdownMessage } from '@/components/dashboard/dashboard/assistant/MarkdownMessage'
 import type { AssistantAttachment, AssistantMessage, AssistantToolCall } from '@/types/assistant'
 import { formatDistanceToNow } from 'date-fns'
-import { Loader2, PlusIcon, Trash2, ChevronDown, ChevronRight, Search, Pencil, MessagesSquare, ShieldAlert, Copy, Check } from 'lucide-react'
+import { Loader2, PlusIcon, Trash2, ChevronDown, ChevronRight, Search, Pencil, MessagesSquare, ShieldAlert, Copy, Check, MoreHorizontal, RotateCcw } from 'lucide-react'
 import { t } from '@/lib/i18n'
-import { assistantConversationMenuManager } from '@/components/dashboard/dashboard/managers/AssistantConversationMenuManager'
+import {
+  assistantConversationMenuManager,
+  ASSISTANT_SIDEBAR_MAX_WIDTH,
+  ASSISTANT_SIDEBAR_MIN_WIDTH,
+} from '@/components/dashboard/dashboard/managers/AssistantConversationMenuManager'
 import { ChatInputContainer } from '@/components/dashboard/dashboard/assistant/ChatInputContainer'
 import SmallTicketPill, { SmallTicketPillTicket } from '@/components/dashboard/dashboard/assistant/SmallTicketPill'
 import SmallMissionPill, { SmallMissionPillData } from '@/components/dashboard/dashboard/assistant/SmallMissionPill'
@@ -63,6 +75,12 @@ const useAssistantSnapshot = () =>
 type JsonRecord = Record<string, unknown>
 type ToolApprovalOutcome = { approved: boolean; result?: unknown }
 type ToolApprovalAction = 'approve' | 'reject'
+type SidebarResizeState = {
+  pointerId: number
+  startWidth: number
+  startX: number
+  width: number
+}
 
 const CREATE_TICKET_TOOL_NAME = 'create_ticket'
 
@@ -328,6 +346,8 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ isAdmin = false 
   const { subscribe } = useWebSocketContext()
   const deleteButtonRef = React.useRef<HTMLButtonElement>(null)
   const notifiedApprovalKeysRef = React.useRef<Set<string>>(new Set())
+  const sidebarRef = React.useRef<HTMLDivElement>(null)
+  const sidebarResizeRef = React.useRef<SidebarResizeState | null>(null)
   const conversationMenuState = useSyncExternalStore(
     (listener) => assistantConversationMenuManager.subscribe(listener),
     () => assistantConversationMenuManager.getState(),
@@ -339,6 +359,77 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ isAdmin = false 
   const closeConversationMenu = React.useCallback(() => {
     assistantConversationMenuManager.close()
   }, [])
+
+  const applySidebarWidth = useCallback((width: number): number => {
+    const sidebarWidth = assistantConversationMenuManager.clampSidebarWidth(width)
+    sidebarRef.current?.style.setProperty('width', `${sidebarWidth}px`)
+    return sidebarWidth
+  }, [])
+
+  const handleSidebarResizeStart = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) {
+      return
+    }
+    const visibleWidth = sidebarRef.current?.getBoundingClientRect().width
+    const startWidth = assistantConversationMenuManager.clampSidebarWidth(
+      visibleWidth || conversationMenuState.sidebarWidth,
+    )
+    sidebarResizeRef.current = {
+      pointerId: event.pointerId,
+      startWidth,
+      startX: event.clientX,
+      width: startWidth,
+    }
+    event.currentTarget.setPointerCapture(event.pointerId)
+    event.preventDefault()
+  }, [conversationMenuState.sidebarWidth])
+
+  const handleSidebarResizeMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const resizeState = sidebarResizeRef.current
+    if (!resizeState || resizeState.pointerId !== event.pointerId) {
+      return
+    }
+    const width = applySidebarWidth(resizeState.startWidth + event.clientX - resizeState.startX)
+    resizeState.width = width
+    event.currentTarget.setAttribute('aria-valuenow', String(width))
+  }, [applySidebarWidth])
+
+  const handleSidebarResizeEnd = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const resizeState = sidebarResizeRef.current
+    if (!resizeState || resizeState.pointerId !== event.pointerId) {
+      return
+    }
+    sidebarResizeRef.current = null
+    assistantConversationMenuManager.setSidebarWidth(resizeState.width)
+  }, [])
+
+  const handleSidebarResizeCancel = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const resizeState = sidebarResizeRef.current
+    if (!resizeState || resizeState.pointerId !== event.pointerId) {
+      return
+    }
+    sidebarResizeRef.current = null
+    const sidebarWidth = applySidebarWidth(conversationMenuState.sidebarWidth)
+    event.currentTarget.setAttribute('aria-valuenow', String(sidebarWidth))
+  }, [applySidebarWidth, conversationMenuState.sidebarWidth])
+
+  const handleSidebarResizeKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    let width: number | null = null
+    if (event.key === 'ArrowLeft') {
+      width = conversationMenuState.sidebarWidth - 16
+    } else if (event.key === 'ArrowRight') {
+      width = conversationMenuState.sidebarWidth + 16
+    } else if (event.key === 'Home') {
+      width = ASSISTANT_SIDEBAR_MIN_WIDTH
+    } else if (event.key === 'End') {
+      width = ASSISTANT_SIDEBAR_MAX_WIDTH
+    }
+    if (width === null) {
+      return
+    }
+    event.preventDefault()
+    assistantConversationMenuManager.setSidebarWidth(width)
+  }, [conversationMenuState.sidebarWidth])
 
   useEffect(() => {
     void assistantManager.loadConversations()
@@ -564,8 +655,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ isAdmin = false 
     assistantManager.removeAttachment(id)
   }, [])
 
-  const handleDeleteConversation = (conversationId: number, event: React.MouseEvent) => {
-    event.stopPropagation()
+  const handleDeleteConversation = (conversationId: number) => {
     setConversationToDelete(conversationId)
     closeConversationMenu()
     setDeleteDialogOpen(true)
@@ -636,21 +726,17 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ isAdmin = false 
     }
   }
 
-  const handleResendMessage = async (messageId: string, content: string) => {
-    if (!snapshot.selectedConversationId || snapshot.isStreaming) {
+  const handleResendMessage = (messageId: string, content: string) => {
+    if (!snapshot.selectedConversationId || snapshot.isStreaming || snapshot.resendState) {
       return
     }
     const trimmed = content.trim()
     if (!trimmed) {
       return
     }
-    try {
-      await assistantManager.resendMessage(snapshot.selectedConversationId, messageId, trimmed, true)
-      setEditingMessageId(null)
-      setEditingMessageContent('')
-    } catch (error) {
-      console.error('Failed to resend message:', error)
-    }
+    setEditingMessageId(null)
+    setEditingMessageContent('')
+    void assistantManager.resendMessage(snapshot.selectedConversationId, messageId, trimmed, true)
   }
 
   const handleCancelMessageEdit = () => {
@@ -808,6 +894,10 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ isAdmin = false 
     }
   }, [])
 
+  const handleCopyConversationDebug = useCallback((conversationId: number) => {
+    void assistantManager.copyConversationDebugJson(conversationId)
+  }, [])
+
   const getFallbackTasksForWorkflow = useCallback(() => [], [])
 
   // Detect stuck conversations after a grace period to avoid false positives during transient disconnects.
@@ -873,34 +963,33 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ isAdmin = false 
       className={cn(
         'ConversationList flex h-full min-h-0 flex-col bg-muted/30 overflow-y-auto',
         variant === 'desktop'
-          ? 'w-64 flex-shrink-0 border-r border-border pr-4'
+          ? 'w-full flex-shrink-0 border-r border-border'
           : 'w-full border-0 p-4',
       )}
     >
-      <div className="px-3 pt-4 pb-2">
+      <div className="px-3 pb-2 pt-3">
         <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           {t('assistant.conversations.title', {}, 'Conversations')}
         </p>
-        <div className="mt-2 flex items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant={snapshot.conversationScope === 'assistant' ? 'default' : 'outline'}
-            onClick={() => handleScopeChange('assistant')}
-          >
+        <ButtonGroup
+          type="single"
+          value={snapshot.conversationScope}
+          onValueChange={(scope) => {
+            if (scope === 'assistant' || scope === 'overseer') {
+              handleScopeChange(scope)
+            }
+          }}
+          className="mt-1.5 gap-0.5 p-0.5"
+        >
+          <ButtonGroupItem value="assistant" className="h-8 px-3 text-sm">
             {t('assistant.scope.kami', {}, 'Kami')}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={snapshot.conversationScope === 'overseer' ? 'default' : 'outline'}
-            onClick={() => handleScopeChange('overseer')}
-          >
+          </ButtonGroupItem>
+          <ButtonGroupItem value="overseer" className="h-8 px-3 text-sm">
             {t('assistant.scope.overseer', {}, 'Overseer')}
-          </Button>
-        </div>
+          </ButtonGroupItem>
+        </ButtonGroup>
       </div>
-      <div className="flex items-center gap-2 px-3 pb-4">
+      <div className="flex items-center gap-2 px-3 pb-2">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
           <Input
@@ -927,7 +1016,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ isAdmin = false 
           <PlusIcon className="size-4" />
         </Button>
       </div>
-      <div className="px-3 pb-4">
+      <div className="px-3 pb-3">
         <ModelPresetSelect
           value={snapshot.selectedModel ?? ''}
           onChange={handleModelChange}
@@ -935,13 +1024,8 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ isAdmin = false 
           isAdmin={isAdmin}
         />
       </div>
-      <div
-        className={cn(
-          'flex flex-1 min-h-0 flex-col overflow-y-auto pr-2',
-          variant === 'desktop' ? 'h-full' : 'h-full',
-        )}
-      >
-        <div className="flex min-h-0 flex-1 flex-col space-y-2">
+      <div className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className="flex min-h-0 flex-1 flex-col space-y-1.5">
           {filteredConversations.map((conversation) => {
             const isActive = snapshot.selectedConversationId === conversation.id
             const isEditing = editingConversationId === conversation.id
@@ -1016,7 +1100,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ isAdmin = false 
                   </button>
                 )}
                 {!isEditing && (
-                  <div className="absolute right-2 top-1/2 flex -translate-y-1/2 gap-0 opacity-0 transition-opacity group-hover:opacity-100">
+                  <div className="absolute right-2 top-1/2 flex -translate-y-1/2 gap-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                     {isStuck && (
                       <button
                         onClick={(e) => {
@@ -1037,13 +1121,33 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ isAdmin = false 
                     >
                       <Pencil className="size-4" />
                     </button>
-                    <button
-                      onClick={(e) => handleDeleteConversation(conversation.id, e)}
-                      className="rounded p-1 transition-colors hover:bg-destructive/10 hover:text-destructive"
-                      type="button"
-                    >
-                      <Trash2 className="size-4" />
-                    </button>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="size-6 rounded p-1 hover:bg-muted"
+                          aria-label={t('assistant.conversations.actions', {}, 'Conversation actions')}
+                        >
+                          <MoreHorizontal className="size-4" aria-hidden="true" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-52">
+                        <DropdownMenuItem onSelect={() => handleCopyConversationDebug(conversation.id)}>
+                          <Copy className="mr-2 size-4" aria-hidden="true" />
+                          {t('assistant.debug.copy', {}, 'Copy debug JSON')}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          className="text-destructive focus:text-destructive"
+                          onSelect={() => handleDeleteConversation(conversation.id)}
+                        >
+                          <Trash2 className="mr-2 size-4" aria-hidden="true" />
+                          {t('assistant.delete.confirm', {}, 'Delete')}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
                 )}
               </div>
@@ -1088,7 +1192,29 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ isAdmin = false 
           </Sheet>
         </div>
         <div className="flex h-full min-h-0 w-full gap-4 overflow-hidden lg:gap-6">
-          <div className="hidden lg:flex">{renderConversationList('desktop')}</div>
+          <div
+            ref={sidebarRef}
+            className="relative hidden h-full min-h-0 shrink-0 lg:flex"
+            style={{ width: `${sidebarResizeRef.current?.width ?? conversationMenuState.sidebarWidth}px` }}
+          >
+            {renderConversationList('desktop')}
+            <div
+              role="separator"
+              aria-label={t('assistant.conversations.resize_sidebar', {}, 'Resize conversations sidebar')}
+              aria-orientation="vertical"
+              aria-valuemin={ASSISTANT_SIDEBAR_MIN_WIDTH}
+              aria-valuemax={ASSISTANT_SIDEBAR_MAX_WIDTH}
+              aria-valuenow={conversationMenuState.sidebarWidth}
+              aria-valuetext={`${conversationMenuState.sidebarWidth}px`}
+              tabIndex={0}
+              className="absolute -right-2 top-0 z-10 h-full w-4 cursor-col-resize touch-none outline-none focus-visible:bg-primary/20"
+              onKeyDown={handleSidebarResizeKeyDown}
+              onPointerCancel={handleSidebarResizeCancel}
+              onPointerDown={handleSidebarResizeStart}
+              onPointerMove={handleSidebarResizeMove}
+              onPointerUp={handleSidebarResizeEnd}
+            />
+          </div>
           <section className="ConversationContainer flex h-full min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">
             <div className="flex h-full min-h-0 flex-1 flex-col">
               <div className="flex-1 overflow-y-auto">
@@ -1101,6 +1227,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ isAdmin = false 
                     conversationId={snapshot.selectedConversationId ?? undefined}
                     isEditing={editingMessageId === message.id}
                     editingContent={editingMessageId === message.id ? editingMessageContent : ''}
+                    resendPhase={snapshot.resendState?.messageId === message.id ? snapshot.resendState.phase : null}
                     onEdit={handleEditMessage}
                     onEditContent={handleEditContentChange}
                     onSave={handleSaveMessageEdit}
@@ -1257,6 +1384,7 @@ interface MessageItemProps {
   conversationId?: number
   isEditing?: boolean
   editingContent?: string
+  resendPhase?: 'preparing' | 'sending' | null
   onEdit?: (messageId: string, content: string) => void
   onEditContent?: (messageId: string, content: string) => void
   onSave?: () => void
@@ -1275,6 +1403,7 @@ const AssistantMessageItem: React.FC<MessageItemProps> = ({
   conversationId,
   isEditing = false,
   editingContent = '',
+  resendPhase = null,
   onEdit,
   onEditContent,
   onSave,
@@ -1307,28 +1436,73 @@ const AssistantMessageItem: React.FC<MessageItemProps> = ({
     return (
       <div className="px-4 py-3 space-y-2">
         <div className="flex justify-end">
-        <div className="rounded-lg bg-muted px-4 py-3 w-full max-w-[80%] min-w-0 relative group">
-            {isEditing ? (
-              <textarea
-                value={editingContent}
-                onChange={(e) => onEditContent?.(message.id, e.target.value)}
-                onKeyDown={onKeyDown}
-                className="w-full bg-transparent border-none outline-none resize-y text-sm leading-relaxed min-h-[48px] max-h-80 overflow-y-auto"
-                rows={Math.max(1, editingContent.split('\n').length)}
-                autoFocus
-              />
-            ) : (
-              <p className="whitespace-pre-wrap text-sm leading-relaxed">{message.content}</p>
-            )}
-            {!isEditing && (
-              <button
-                className="absolute -bottom-1 -right-1 opacity-0 group-hover:opacity-100 transition-opacity bg-primary text-primary-foreground rounded-full p-1 hover:bg-primary/90"
-                onClick={() => onEdit?.(message.id, message.content)}
-                type="button"
-              >
-                <Pencil className="size-3" />
-              </button>
-            )}
+          <div className="w-full max-w-[80%] min-w-0">
+            <div className="rounded-[1.5rem] rounded-br-md bg-muted px-4 py-3 dark:bg-[hsl(var(--assistant-user-bubble))]">
+              {isEditing ? (
+                <textarea
+                  value={editingContent}
+                  onChange={(e) => onEditContent?.(message.id, e.target.value)}
+                  onKeyDown={onKeyDown}
+                  className="w-full bg-transparent border-none outline-none resize-y text-sm leading-relaxed min-h-[48px] max-h-80 overflow-y-auto"
+                  rows={Math.max(1, editingContent.split('\n').length)}
+                  autoFocus
+                />
+              ) : (
+                <p className="whitespace-pre-wrap text-sm leading-relaxed">{message.content}</p>
+              )}
+            </div>
+            {!isEditing ? (
+              <div className="mt-1 flex min-h-7 items-center justify-end gap-0.5 text-muted-foreground dark:text-[hsl(var(--assistant-action))]">
+                {resendPhase ? (
+                  <span className="mr-1 inline-flex items-center gap-1.5 text-xs" role="status" aria-live="polite">
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                    {resendPhase === 'preparing'
+                      ? t('assistant.message.resendPreparing', {}, 'Preparing')
+                      : t('assistant.message.resendSending', {}, 'Sending')}
+                  </span>
+                ) : null}
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-7 rounded-md hover:bg-muted dark:hover:bg-white/5 dark:hover:text-[hsl(var(--assistant-action-hover))]"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(message.content).catch((error) => {
+                      console.error('Failed to copy assistant message:', error)
+                    })
+                  }}
+                  type="button"
+                  disabled={Boolean(resendPhase)}
+                  aria-label={t('assistant.message.copy', {}, 'Copy message')}
+                  title={t('assistant.message.copy', {}, 'Copy message')}
+                >
+                  <Copy className="size-4" aria-hidden="true" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-7 rounded-md hover:bg-muted dark:hover:bg-white/5 dark:hover:text-[hsl(var(--assistant-action-hover))]"
+                  onClick={() => onResend?.(message.id, message.content)}
+                  type="button"
+                  disabled={Boolean(resendPhase)}
+                  aria-label={t('assistant.message.resend', {}, 'Send again')}
+                  title={t('assistant.message.resend', {}, 'Send again')}
+                >
+                  <RotateCcw className="size-4" aria-hidden="true" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-7 rounded-md hover:bg-muted dark:hover:bg-white/5 dark:hover:text-[hsl(var(--assistant-action-hover))]"
+                  onClick={() => onEdit?.(message.id, message.content)}
+                  type="button"
+                  disabled={Boolean(resendPhase)}
+                  aria-label={t('assistant.message.edit', {}, 'Edit message')}
+                  title={t('assistant.message.edit', {}, 'Edit message')}
+                >
+                  <Pencil className="size-4" aria-hidden="true" />
+                </Button>
+              </div>
+            ) : null}
           </div>
         </div>
         {isEditing ? (
@@ -1345,7 +1519,7 @@ const AssistantMessageItem: React.FC<MessageItemProps> = ({
               size="sm"
               onClick={() => onResend?.(message.id, editingContent)}
               type="button"
-              disabled={!editingContent.trim()}
+              disabled={!editingContent.trim() || Boolean(resendPhase)}
             >
               {t('assistant.message.resend', {}, 'Send again')}
             </Button>
