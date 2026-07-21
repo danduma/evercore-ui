@@ -165,5 +165,4 @@ export interface TaskLogsDataAdapter {
   getTaskLogs: (taskId: number, params?: { log_level?: string; skip?: number; limit?: number }) => Promise<TaskLogItem[]>
   deleteLog: (id: number) => Promise<void>
   deleteLogsUpTo: (beforeIso: string, opts?: { worker_id?: string; level?: string }) => Promise<void>
-  resumeGemini?: (taskId: number, payload?: { interaction_id?: string; last_event_id?: string | null }) => Promise<void>
 }
